@@ -1,0 +1,42 @@
+D0J ENGINE - PHASE 1 FRONTEND FIX
+Build: D0J-ENGINE-P1-FRONTEND-FIX.apk
+Date: 2026-11-28
+Source APK: D0J-ENGINE-V1 (15).apk
+SHA-256: 8436f457600509863b92237025e7328f1ea3f6f02887e83761caa26b868ac26b
+Signer cert SHA-256: 84CCDAE4724DBD4A0A87CC7FD0793AE2A13C68264F25CF87EB3E63D8A2DCC1F9
+Package: com.d0j.engine
+
+PHASE 1 - STEPS 1-3 IN ONE BUILD
+
+Step 1 - launch/hosting failure handling:
+- Reset sticky hosting failure via D.vmResetHosting() before retry.
+- Attach hooks and read both vmAttach and vmHooks; ready requires ready:true.
+- Show exact vmLaunch result: code/state/stage/status/started/ok/reason/message.
+- Include vm_hosting_stage and getLastCrash text in status message.
+- No silent normal-8BP fallback while in-window hosting is enabled.
+- External launch only when config disables in-window hosting.
+- libloader.so and all native libraries untouched.
+
+Step 2 - frontend completion:
+- Existing status/home/settings/HUD screens retained.
+- Status text now carries the exact hosting failure or success reason.
+- Script rows show version, byte size, and SHA-256 prefix.
+
+Step 3 - script foundation:
+- Added scripts/index.json registry loading.
+- Blocks remote sources and '..' path escape.
+- Verifies each bundled script SHA-256 before execution.
+- If WebView crypto.subtle is unavailable, scripts fail with HASH_UNAVAILABLE instead of running unverified.
+
+LIMITS:
+- Android 17 hidden-API hook restrictions may still block in-window hosting.
+- Live VM binding is still UNMEASURED; no real live cheats in this build.
+- Overlay fallback not added (no SYSTEM_ALERT_WINDOW).
+- Scripts remain local/simulated.
+
+TEST:
+1. Install over current client.
+2. Press START SESSION.
+3. Status must show either IN-WINDOW HOSTING ACTIVE or IN-WINDOW HOSTING BLOCKED with exact reason.
+4. Press RUN TEST; script rows should load after hash verification.
+5. Open LINE PREDICTION; RUN ALL LINES / CLEAR LINES / RESET TABLE should work.
