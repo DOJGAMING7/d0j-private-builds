@@ -1,0 +1,88 @@
+name: Build overlay fallback APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install apktool 3.0.3
+        run: |
+          set -e
+          sudo curl -L -o /usr/local/bin/apktool.jar \
+            https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
+          printf '#!/bin/sh\nexec java -jar /usr/local/bin/apktool.jar "$@"\n' > /tmp/apktool
+          sudo cp /tmp/apktool /usr/local/bin/apktool
+          sudo chmod +x /usr/local/bin/apktool
+          apktool -version
+
+      - name: Apply overlay patches
+        run: python3 overlay/scripts/patch.py
+
+      - name: Compile overlay service
+        run: |
+          set -e
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          BT=${BT%/}
+          AJ="$ANDROID_HOME/platforms/android-36/android.jar"
+          test -f "$AJ" || AJ=$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)
+          mkdir -p out/classes out/dexout
+          javac -source 17 -target 17 -cp "$AJ" -d out/classes \
+            overlay/src/com/d0j/engine/D0JOverlayService.java
+          "$BT/d8" --lib "$AJ" --min-api 22 --output out/dexout \
+            $(find out/classes -name '*.class')
+          cp out/dexout/classes.dex overlay/classes6.dex
+          ls -lh overlay/classes6.dex
+
+      - name: Rebuild APK
+        run: apktool b -f overlay/base -o out/unsigned.apk
+
+      - name: Add dex, align and sign
+        run: |
+          set -e
+          python3 overlay/scripts/add_dex.py
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          BT=${BT%/}
+          "$BT/zipalign" -p -f 4 out/with_overlay.apk out/aligned.apk
+          "$BT/apksigner" sign \
+            --ks keystore/d0j-debug.p12 \
+            --ks-type PKCS12 \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --ks-key-alias d0j \
+            --min-sdk-version 22 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            out/aligned.apk
+          mv out/aligned.apk out/D0J-ENGINE-P1-OVERLAY.apk
+          "$BT/apksigner" verify --verbose out/D0J-ENGINE-P1-OVERLAY.apk 2>&1 \
+            | grep -E "Verifies|Verified using|DOES NOT|ERROR"
+          sha256sum out/D0J-ENGINE-P1-OVERLAY.apk
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: D0J-ENGINE-P1-OVERLAY
+          path: out/D0J-ENGINE-P1-OVERLAY.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: p1-overlay
+          name: D0J Engine P1 - Overlay fallback build
+          body_path: OVERLAY_RELEASE_NOTES.md
+          files: out/D0J-ENGINE-P1-OVERLAY.apk

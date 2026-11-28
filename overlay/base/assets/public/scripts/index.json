@@ -1,0 +1,20 @@
+{
+  "scripts": [
+    {
+      "id": "autoplay-ratimoda",
+      "file": "scripts/autoplay-ratimoda.js",
+      "version": "2.1.0",
+      "targetBuild": "8 Ball Pool 56.34.0",
+      "enabled": true,
+      "hash": "d29a5f851bf2142566577b84878e792c7698c04298c64bec36f5d993c4f34ef2"
+    },
+    {
+      "id": "prediction-lines",
+      "file": "scripts/prediction-lines.js",
+      "version": "2.1.1",
+      "targetBuild": "8 Ball Pool 56.34.0",
+      "enabled": true,
+      "hash": "a3f3ae3b8ff6d1ebf6a9da41b8d1304878d1cd95f166e948dde57f72eed811eb"
+    }
+  ]
+}
