@@ -1,45 +1,127 @@
 export default async function predictionLines(api, log) {
-  const cfg = await api.getConfig().catch(() => ({}))
   const say = msg => { try { log(String(msg)) } catch {} }
+  const num = value => {
+    if (value === null || value === undefined || value === '') return NaN
+    const n = Number(value)
+    return Number.isFinite(n) ? n : NaN
+  }
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 
-  const power = Math.max(0, Math.min(100, Number(cfg.power ?? 74)))
-  const rawSpin = Number(cfg.lineSpin ?? cfg.sideSpin ?? 0)
-  const spin = Math.abs(rawSpin) > 1 ? rawSpin / 100 : rawSpin
-  const table = await (api.getTable
-    ? api.getTable()
-    : api.getState().then(s => s.table).catch(() => null)).catch(() => null)
-  const balls = Array.isArray(table?.balls) ? table.balls : []
-  const cue = table?.cue || { x: 300, y: 660 }
-  const plans = api.planShots
-    ? await api.planShots({ power, spin }).catch(() => null)
-    : null
-  const fallback = balls.map(b => ({
-    ballId: b.id,
-    aim: { x: b.x, y: b.y },
-    ghost: null,
-    pocket: null,
-    cutDeg: 0,
-    cueClear: false,
-    targetClear: false
-  }))
-  const shots = Array.isArray(plans?.plans) && plans.plans.length ? plans.plans : fallback
+  const cfg = await api.getConfig().catch(() => ({}))
+  const basePower = clamp(num(cfg.power) || 74, 0, 100)
+  const rawSpin = num(cfg.lineSpin ?? cfg.sideSpin ?? 0)
+  const normSpin = Number.isFinite(rawSpin)
+    ? (Math.abs(rawSpin) > 1 ? rawSpin / 100 : rawSpin)
+    : 0
+  const showPockets = cfg.showPockets !== false
+  const keepLines = cfg.keepLines !== false
+  const tableProfile = String(cfg.tableProfile || cfg.queueTable || 'London')
+
+  // Auto-adjust geometry comes from the table snapshot when present. If a
+  // calibration rect is supplied it is also used to map into screen space.
+  let table = null
+  if (typeof api.getTable === 'function') {
+    table = await api.getTable().catch(() => null)
+  }
+  if (!table && typeof api.getState === 'function') {
+    const s = await api.getState().catch(() => null)
+    table = s && s.table ? s.table : null
+  }
+  table = table || {}
+
+  const width = num(table.width) > 0 ? num(table.width) : 600
+  const height = num(table.height) > 0 ? num(table.height) : 900
+  const radius = num(table.ballRadius) > 0 ? num(table.ballRadius) : 11
+  const pocketRadius = num(table.pocketRadius) > 0 ? num(table.pocketRadius) : 18
+  const cue = table.cue && Number.isFinite(num(table.cue.x)) && Number.isFinite(num(table.cue.y))
+    ? { x: num(table.cue.x), y: num(table.cue.y) }
+    : { x: 300, y: 660 }
+
+  const balls = Array.isArray(table.balls)
+    ? table.balls
+      .filter(b => b && b.active !== false && Number.isFinite(num(b.x)) && Number.isFinite(num(b.y)))
+      .map(b => ({
+        id: String(b.id || ''),
+        x: num(b.x),
+        y: num(b.y),
+        color: typeof b.color === 'string' ? b.color : undefined
+      }))
+    : []
+
+  const pockets = Array.isArray(table.pockets)
+    ? table.pockets
+      .filter(p => p && Number.isFinite(num(p.x)) && Number.isFinite(num(p.y)))
+      .map(p => ({ id: String(p.id || ''), x: num(p.x), y: num(p.y) }))
+    : []
+
+  const report = {
+    ok: false,
+    version: '3.0.0',
+    balls: balls.length,
+    predictions: 0,
+    lines: 0,
+    shots: 0,
+    power: basePower,
+    spin: normSpin,
+    showPockets,
+    tableProfile,
+    calibration: null,
+    targets: [],
+    error: null,
+    simulated: true
+  }
+
+  say(`D0J LINE TEST v3: start power=${basePower} spin=${normSpin.toFixed(2)} balls=${balls.length} pockets=${pockets.length} table=${tableProfile}`)
+
+  if (!balls.length) {
+    report.error = 'BALLS_NOT_MEASURED'
+    say(`D0J LINE TEST: FAILED ${report.error}`)
+    return report
+  }
+  if (!pockets.length) {
+    report.error = 'POCKETS_NOT_MEASURED'
+    say(`D0J LINE TEST: FAILED ${report.error}`)
+    return report
+  }
 
   await api.setConfig({
     showLines: true,
-    keepLines: true,
+    keepLines: keepLines,
     powerLock: true,
-    power,
+    power: basePower,
+    showPockets,
+    tableProfile,
     lineSpin: cfg.lineSpin ?? 0,
     sideSpin: cfg.sideSpin ?? 0
-  })
-  if (api.clearLines) await api.clearLines().catch(() => {})
+  }).catch(() => {})
 
-  say(`D0J LINE TEST: start power=${power} spin=${spin} balls=${balls.length} cue=${Math.round(cue.x)},${Math.round(cue.y)}`)
-  say('NOTE: local/simulated prediction. Real 8BP live lines need an in-game bridge/patch.')
+  const plan = typeof api.planShots === 'function'
+    ? await api.planShots({ power: basePower, spin: normSpin }).catch(() => null)
+    : null
 
-  const report = {
-    ok: false, predictions: 0, lines: 0, balls: balls.length, shots: 0,
-    cue: { ...cue }, targets: [], error: null, simulated: true
+  const shots = Array.isArray(plan?.plans) && plan.plans.length
+    ? plan.plans
+    : balls.map(b => ({ ballId: b.id, aim: { x: b.x, y: b.y }, ghost: null, pocket: null, cutDeg: 0, cueClear: false, targetClear: false }))
+
+  const calRaw = cfg.calibration || cfg.liveCalibration || null
+  let rect = null
+  if (calRaw) {
+    const cx = num(calRaw.x)
+    const cy = num(calRaw.y)
+    const cw = num(calRaw.width)
+    const ch = num(calRaw.height)
+    if (Number.isFinite(cx) && Number.isFinite(cy) && cw > 0 && ch > 0) {
+      rect = { x: cx, y: cy, width: cw, height: ch }
+      report.calibration = rect
+    }
+  }
+
+  const mapPoint = point => {
+    if (!rect || !point) return point ? { x: num(point.x) || 0, y: num(point.y) || 0 } : null
+    return {
+      x: Math.round(rect.x + ((num(point.x) || 0) / width) * rect.width),
+      y: Math.round(rect.y + ((num(point.y) || 0) / height) * rect.height)
+    }
   }
 
   try {
@@ -47,54 +129,106 @@ export default async function predictionLines(api, log) {
 
     for (let i = 0; i < shots.length; i++) {
       const shot = shots[i]
-      const aim = shot.ghost || shot.aim
+      const ball = balls.find(b => String(b.id) === String(shot.ballId)) || null
+      const ghost = shot.ghost || shot.aim || (ball ? { x: ball.x, y: ball.y } : null)
+      const pocket = shot.pocket || null
+      if (!ghost || !ball) throw new Error(`missing geometry for ball ${shot.ballId}`)
+
+      // Auto-adjust pocket choice: planShots already selected the best pocket;
+      // fall back to nearest geometrically valid pocket if plan data is absent.
+      const targetPocket = pocket || pockets.slice().sort((a, b) => {
+        const da = Math.hypot(a.x - ball.x, a.y - ball.y)
+        const db = Math.hypot(b.x - ball.x, b.y - ball.y)
+        return da - db
+      })[0]
+
+      const cueDist = Math.hypot(ghost.x - cue.x, ghost.y - cue.y)
+      const cutDeg = clamp(num(shot.cutDeg) || 0, 0, 90)
+      const tableDiag = Math.hypot(width, height)
+
+      // Auto-adjust power: shorter/thinner shots get less power; long straight
+      // shots get a small boost. Always clamped to a safe local range.
+      const shotPower = clamp(Math.round(basePower - cutDeg * 0.35
+        - (cueDist / tableDiag) * 10 + 6), 25, 100)
+
+      // Auto-adjust spin: follow the cut side, preserving the configured base.
+      const cx = ghost.x - cue.x
+      const cy = ghost.y - cue.y
+      const px = targetPocket.x - ball.x
+      const py = targetPocket.y - ball.y
+      const cross = cx * py - cy * px
+      const sideSign = cross > 0 ? 1 : cross < 0 ? -1 : 0
+      const shotSpin = clamp(normSpin + sideSign * 0.12, -1, 1)
+
       const prediction = await api.predict({
-        aim,
+        aim: ghost,
         targetId: shot.ballId,
-        pocketId: shot.pocket?.id,
-        power,
-        spin
+        pocketId: targetPocket.id,
+        power: shotPower,
+        spin: shotSpin
       })
-      const target = prediction.target?.id || shot.ballId
-      const pocket = prediction.pocket?.id || 'none'
-      const cuePoints = prediction.cuePath?.length || 0
-      const targetPoints = prediction.targetPath?.length || 0
-      const clear = shot.cueClear === true && shot.targetClear === true
 
-      say(`LINE ${i + 1}/${shots.length}: ball=${shot.ballId} aim=${Math.round(aim.x)},${Math.round(aim.y)} target=${target} pocket=${pocket} cuePoints=${cuePoints} targetPoints=${targetPoints} cut=${shot.cutDeg ?? 0} clear=${clear ? 'yes' : 'blocked'}`)
-      report.targets.push({ ballId: shot.ballId, target, pocket, cuePoints, targetPoints, cutDeg: shot.cutDeg ?? 0 })
-
-      if (!prediction.ok || cuePoints < 2) {
+      const cuePath = Array.isArray(prediction.cuePath) ? prediction.cuePath : []
+      const targetPath = Array.isArray(prediction.targetPath) ? prediction.targetPath : []
+      if (!prediction.ok || cuePath.length < 2) {
         throw new Error(`prediction path empty for ball ${shot.ballId}`)
       }
 
-      lines.push({
+      const chosenPocket = prediction.pocket || targetPocket
+      const line = {
         ballId: shot.ballId,
-        target: prediction.target,
-        pocket: prediction.pocket,
-        ghost: prediction.ghost,
-        cuePath: prediction.cuePath,
-        targetPath: prediction.targetPath,
-        cutDeg: shot.cutDeg ?? 0,
+        target: prediction.target || ball,
+        pocket: showPockets ? chosenPocket : null,
+        ghost: prediction.ghost || ghost,
+        cuePath,
+        targetPath,
+        cutDeg,
         cueClear: shot.cueClear === true,
-        targetClear: shot.targetClear === true
-      })
+        targetClear: shot.targetClear === true,
+        autoPower: shotPower,
+        autoSpin: Number(shotSpin.toFixed(2))
+      }
+
+      if (rect) {
+        line.cuePath = cuePath.map(mapPoint)
+        line.targetPath = targetPath.map(mapPoint)
+        line.ghost = mapPoint(line.ghost)
+        line.target = mapPoint(line.target)
+        if (line.pocket) line.pocket = mapPoint(line.pocket)
+      }
+
+      lines.push(line)
       report.predictions++
+
+      const pocketId = chosenPocket.id || 'none'
+      say(`LINE ${i + 1}/${shots.length}: ball=${shot.ballId} pocket=${pocketId} cut=${cutDeg} power=${shotPower} spin=${line.autoSpin} clear=${line.cueClear && line.targetClear ? 'yes' : 'blocked'}`)
+      report.targets.push({
+        ballId: String(shot.ballId),
+        target: String(prediction.target?.id || shot.ballId),
+        pocket: String(pocketId),
+        cutDeg,
+        autoPower: shotPower,
+        autoSpin: line.autoSpin,
+        cuePoints: line.cuePath.length,
+        targetPoints: line.targetPath.length,
+        mapped: rect !== null
+      })
     }
 
-    if (api.setLines) await api.setLines(lines)
+    if (typeof api.clearLines === 'function') await api.clearLines().catch(() => {})
+    if (typeof api.setLines === 'function') await api.setLines(lines)
     report.lines = lines.length
 
     if (cfg.lineTestShoot === true) {
-      const shootCount = Math.min(3, lines.length)
-      for (let i = 0; i < shootCount; i++) {
+      const count = Math.min(3, lines.length)
+      for (let i = 0; i < count; i++) {
         const line = lines[i]
         await api.shoot({
           aim: line.ghost,
           targetId: line.ballId,
           pocketId: line.pocket?.id,
-          power,
-          spin
+          power: line.autoPower,
+          spin: line.autoSpin
         })
         report.shots++
         if (typeof api.sleep === 'function') await api.sleep(80)
@@ -103,7 +237,8 @@ export default async function predictionLines(api, log) {
 
     const expectedShots = cfg.lineTestShoot === true ? Math.min(3, balls.length) : 0
     report.ok = report.lines === balls.length && report.shots === expectedShots
-    say(`D0J LINE TEST: ${report.ok ? 'PASS' : 'FAIL'} (${report.lines}/${balls.length} lines, ${report.shots} shots, simulated)`)
+    say(`D0J LINE TEST: ${report.ok ? 'PASS' : 'FAIL'} (${report.lines}/${balls.length} lines, ${report.shots} shots, ${report.targets.length} targets, simulated)`)
+    say('NOTE: local/simulated prediction. Auto-adjust uses table geometry only, not live 8BP memory.')
     return report
   } catch (e) {
     report.error = String(e?.message || e)

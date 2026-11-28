@@ -11,10 +11,10 @@
     {
       "id": "prediction-lines",
       "file": "scripts/prediction-lines.js",
-      "version": "2.1.1",
+      "version": "3.0.0",
       "targetBuild": "8 Ball Pool 56.34.0",
       "enabled": true,
-      "hash": "a3f3ae3b8ff6d1ebf6a9da41b8d1304878d1cd95f166e948dde57f72eed811eb"
+      "hash": "7573340d6fc2d6d99cb0c3b4a33f630a5bc1aa5a20420b74882ca822eb5c650c"
     }
   ]
 }
