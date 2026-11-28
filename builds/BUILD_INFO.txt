@@ -40,3 +40,6 @@ TEST:
 3. Status must show either IN-WINDOW HOSTING ACTIVE or IN-WINDOW HOSTING BLOCKED with exact reason.
 4. Press RUN TEST; script rows should load after hash verification.
 5. Open LINE PREDICTION; RUN ALL LINES / CLEAR LINES / RESET TABLE should work.
+
+GITHUB_RELEASE_PAGE=https://github.com/DOJGAMING7/d0j-private-builds/releases/tag/p1-frontend-fix
+GITHUB_DIRECT_DOWNLOAD=https://github.com/DOJGAMING7/d0j-private-builds/releases/download/p1-frontend-fix/D0J-ENGINE-P1-FRONTEND-FIX.apk
