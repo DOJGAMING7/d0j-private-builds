@@ -1,0 +1,59 @@
+name: Build signed D0J Engine P1 APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Patch base APK
+        run: python3 scripts/patch_apk.py
+
+      - name: Align and sign with v1 + v2 + v3
+        run: |
+          set -e
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          BT=${BT%/}
+          echo "Using build-tools: $BT"
+          "$BT/zipalign" -p -f 4 out/unsigned.apk out/aligned.apk
+          "$BT/apksigner" sign \
+            --ks keystore/d0j-debug.p12 \
+            --ks-type PKCS12 \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --ks-key-alias d0j \
+            --min-sdk-version 22 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            out/aligned.apk
+          mv out/aligned.apk out/D0J-ENGINE-P1-GITHUB-SIGNED.apk
+          "$BT/apksigner" verify --verbose out/D0J-ENGINE-P1-GITHUB-SIGNED.apk 2>&1 | grep -E "Verifies|Verified using|DOES NOT|ERROR"
+          sha256sum out/D0J-ENGINE-P1-GITHUB-SIGNED.apk
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: D0J-ENGINE-P1-GITHUB-SIGNED
+          path: out/D0J-ENGINE-P1-GITHUB-SIGNED.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: p1-github-signed
+          name: D0J Engine P1 - GitHub signed build
+          body_path: RELEASE_NOTES.md
+          files: out/D0J-ENGINE-P1-GITHUB-SIGNED.apk
