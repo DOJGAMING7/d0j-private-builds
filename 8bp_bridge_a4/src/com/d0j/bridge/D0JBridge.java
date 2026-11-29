@@ -49,7 +49,7 @@ public final class D0JBridge {
     public static final String TOKEN = "D0J-8BP-BRIDGE-A-20261129";
     public static final String GAME_VERSION = "56.35.0";
 
-    private static final String BUILD_ID = "8bp-bridge-a4";
+    private static final String BUILD_ID = "8bp-bridge-a5";
     private static final long STARTED_AT = System.currentTimeMillis();
 
     private static volatile Application app;
