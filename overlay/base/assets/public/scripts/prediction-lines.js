@@ -178,7 +178,9 @@ export default async function predictionLines(api, log) {
       const line = {
         ballId: shot.ballId,
         target: prediction.target || ball,
-        pocket: showPockets ? chosenPocket : null,
+        // Always carry pocket geometry; visibility is decided by the renderer's
+        // showPockets gate so the overlay chip can toggle it without a re-run.
+        pocket: chosenPocket,
         ghost: prediction.ghost || ghost,
         cuePath,
         targetPath,

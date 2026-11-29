@@ -5,6 +5,8 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -59,6 +61,7 @@ public class D0JOverlayService extends Service {
     private LinearLayout content;
     private String tab = "status";
     private String testResult = "Quick test not run";
+    private String foundationReport = "";
     private boolean showPreview;
 
     // ---------------------------------------------------------------- prefs
@@ -105,6 +108,9 @@ public class D0JOverlayService extends Service {
         for (String p : raw.split(",")) {
             if (p.length() > 0) out.add(p);
         }
+        // POCKET is part of the foundation UI. It stays visible until the
+        // user explicitly long-presses it to hide it.
+        if (!prefs.getBoolean("chip_hidden_showPockets", false)) out.add("showPockets");
         return out;
     }
 
@@ -129,6 +135,7 @@ public class D0JOverlayService extends Service {
     public void onCreate() {
         super.onCreate();
         prefs = getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        D0JFoundation.markAlive();
         startForegroundSafe();
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         if (wm == null) {
@@ -310,6 +317,9 @@ public class D0JOverlayService extends Service {
         b.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View v) {
+                if ("showPockets".equals(key)) {
+                    prefs.edit().putBoolean("chip_hidden_showPockets", true).apply();
+                }
                 setChipKey(key, false);
                 toast(chipLabel(key) + " chip hidden");
                 return true;
@@ -320,6 +330,7 @@ public class D0JOverlayService extends Service {
 
     private boolean chipValue(String key) {
         if ("showLines".equals(key)) return cfgBool("showLines", true);
+        if ("showPockets".equals(key)) return cfgBool("showPockets", true);
         return cfgBool(key, false);
     }
 
@@ -331,6 +342,7 @@ public class D0JOverlayService extends Service {
         if ("autoPlay".equals(key)) return "AUTO";
         if ("autoQueue".equals(key)) return "QUEUE";
         if ("showLines".equals(key)) return "LINES";
+        if ("showPockets".equals(key)) return "POCKET";
         return key.toUpperCase();
     }
 
@@ -548,13 +560,14 @@ public class D0JOverlayService extends Service {
     }
 
     private void renderLines() {
+        section("Pocket Display");
+        addToggle("Show pockets", "showPockets", true, true);
         section("Basic Settings");
         addToggle("Show lines", "showLines", true, true);
         addToggle("Keep lines after shot", "keepLines", true, false);
         addToggle("Power lock", "powerLock", false, false);
         section("Other Settings");
         addSlider("Default power", "power", 0, 100, 74);
-        addToggle("Show pockets", "showPockets", true, false);
         section("Line Prediction");
         addSlider("Spin", "lineSpin", -100, 100, 0);
         addSlider("Line opacity", "lineOpacity", 10, 100, 85);
@@ -598,6 +611,21 @@ public class D0JOverlayService extends Service {
     }
 
     private void renderSettings() {
+        section("Foundation Check");
+        addAction("RUN FOUNDATION CHECK", new View.OnClickListener() {
+            @Override public void onClick(View v) { runFoundationCheck(); }
+        });
+        if (foundationReport != null && foundationReport.length() > 0) {
+            TextView report = new TextView(this);
+            report.setText(foundationReport);
+            report.setTextColor(Color.rgb(180, 255, 190));
+            report.setTextSize(10f);
+            report.setBackgroundColor(Color.rgb(6, 20, 10));
+            report.setPadding(dp(8), dp(8), dp(8), dp(8));
+            content.addView(report, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
         section("Table / State");
         addChips("Table profile", "tableProfile",
                 new String[]{"London", "Moscow", "Beijing", "Barcelona"}, "London");
@@ -821,6 +849,22 @@ public class D0JOverlayService extends Service {
         if (panelView != null) renderTab();
     }
 
+    private void runFoundationCheck() {
+        foundationReport = D0JFoundation.report(this, prefs, canDraw());
+        copyToClipboard(foundationReport);
+        tab = "settings";
+        renderTab();
+        toast(D0JFoundation.summary(foundationReport));
+    }
+
+    private void copyToClipboard(String text) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("D0J Foundation", text));
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void launchGame() {
         Intent intent = getPackageManager().getLaunchIntentForPackage(GAME);
         if (intent == null) {
@@ -927,6 +971,7 @@ public class D0JOverlayService extends Service {
 
     @Override
     public void onDestroy() {
+        D0JFoundation.markDead();
         if (panelView != null && wm != null) {
             try {
                 wm.removeView(panelView);

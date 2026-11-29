@@ -114,10 +114,49 @@ def patch_js():
     print("js: overlay-mode launch flow installed")
 
 
+def patch_client_pockets():
+    """Make the pocket highlight independent of the SHOW LINES toggle."""
+    path = base / "assets" / "public" / "assets" / "index-CKjWSdhI.js"
+    text = path.read_text(encoding="utf-8")
+    marker = "/*$d0jPocketFix*/"
+    if marker in text:
+        print("js: independent pocket display already present")
+        return
+
+    text = text.replace(
+        "e.targetPreview!==!1&&C.pocket&&(",
+        "e.showPockets!==!1&&C.pocket&&(", 1)
+    text = text.replace(
+        "e.targetPreview!==!1&&h.pocket&&(",
+        "e.showPockets!==!1&&h.pocket&&(", 1)
+    text = text.replace(
+        "[n.table,n.lines,h,e.showLines,e.targetPreview,e.lineOpacity,e.guideOpacity,g,d]",
+        "[n.table,n.lines,h,e.showLines,e.showPockets,e.targetPreview,e.lineOpacity,e.guideOpacity,g,d]", 1)
+
+    anchor = 'k.stroke()}}for(const X of[...u.balls||[],{...u.cue,id:"CUE",color:"#F5FFF5"}])'
+    assert text.count(anchor) == 1, "canvas pocket insertion anchor missing"
+    pocket_only = (
+        marker
+        + "if(e.showPockets!==!1&&e.showLines===!1){"
+        + "k.save(),k.globalAlpha=Q;"
+        + "y.length?y.forEach((C,M)=>{if(!C.pocket)return;const Tj=M%2?\"#B6FF9E\":\"#39FF14\";"
+        + "k.beginPath(),k.arc(C.pocket.x,C.pocket.y,u.pocketRadius+12,0,Math.PI*2),"
+        + "k.strokeStyle=Tj,k.lineWidth=2,k.stroke()}):"
+        + "h&&h.pocket&&(k.beginPath(),k.arc(h.pocket.x,h.pocket.y,u.pocketRadius+12,0,Math.PI*2),"
+        + "k.strokeStyle=\"#39FF14\",k.lineWidth=2,k.stroke(),k.fillStyle=\"#B6FF9E\","
+        + "k.font=\"600 12px system-ui, sans-serif\",k.fillText(h.pocket.id,h.pocket.x+24,h.pocket.y+4)),"
+        + "k.restore()}"
+    )
+    text = text.replace(anchor, "k.stroke()}}" + pocket_only + "for(const X of[...u.balls||[],{...u.cue,id:\"CUE\",color:\"#F5FFF5\"}])", 1)
+    path.write_text(text, encoding="utf-8")
+    print("js: pocket highlight no longer tied to showLines")
+
+
 if __name__ == "__main__":
     if not (base / "AndroidManifest.xml").exists():
         sys.exit("base decoded APK tree missing")
     patch_manifest()
     patch_smali()
     patch_js()
+    patch_client_pockets()
     print("PATCH_OK")
