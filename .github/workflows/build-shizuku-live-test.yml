@@ -1,0 +1,144 @@
+name: Build Shizuku Live Screen Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install apktool 3.0.3
+        run: |
+          set -e
+          sudo curl -L -o /usr/local/bin/apktool.jar \
+            https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
+          printf '#!/bin/sh\nexec java -jar /usr/local/bin/apktool.jar "$@"\n' > /tmp/apktool
+          sudo cp /tmp/apktool /usr/local/bin/apktool
+          sudo chmod +x /usr/local/bin/apktool
+          apktool -version
+
+      - name: Fetch Shizuku API 13.1.5
+        run: |
+          set -e
+          V=13.1.5
+          mkdir -p shizuku
+          for a in api provider aidl shared; do
+            curl -L --fail --silent --show-error \
+              -o "shizuku/$a.aar" \
+              "https://repo1.maven.org/maven2/dev/rikka/shizuku/$a/$V/$a-$V.aar"
+            mkdir -p "shizuku/$a"
+            (cd "shizuku/$a" && unzip -o -q "../$a.aar" classes.jar)
+          done
+          sha256sum shizuku/api.aar shizuku/provider.aar shizuku/aidl.aar shizuku/shared.aar
+
+      - name: Apply overlay, pocket and Shizuku patches
+        run: python3 overlay/scripts/patch.py
+
+      - name: Verify manifest and script registry
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          m = pathlib.Path('overlay/base/AndroidManifest.xml').read_text()
+          assert 'rikka.shizuku.ShizukuProvider' in m, 'Shizuku provider missing'
+          assert 'com.d0j.engine.shizuku' in m, 'Shizuku authority missing'
+          a = pathlib.Path('overlay/base/smali_classes4/com/d0j/engine/D0JApp.smali').read_text()
+          assert 'D0JShizuku;->init' in a, 'early Shizuku init missing'
+          root = pathlib.Path('overlay/base/assets/public/scripts')
+          idx = json.loads((root/'index.json').read_text())
+          for s in idx['scripts']:
+              p = root / pathlib.Path(s['file']).name
+              h = hashlib.sha256(p.read_bytes()).hexdigest()
+              assert h == s['hash'], f"hash mismatch: {s['id']} {h} != {s['hash']}"
+              print(f"OK {s['id']} {s['version']} {h}")
+          PY
+
+      - name: Compile overlay v3, foundation and Shizuku helper
+        run: |
+          set -e
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          BT=${BT%/}
+          AJ="$ANDROID_HOME/platforms/android-36/android.jar"
+          test -f "$AJ" || AJ=$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)
+          CP="shizuku/api/classes.jar:shizuku/provider/classes.jar:shizuku/aidl/classes.jar:shizuku/shared/classes.jar"
+          mkdir -p out/classes_v3 out/dexout_v3
+          javac -source 17 -target 17 -cp "$AJ:$CP" -d out/classes_v3 \
+            overlay/src_v3/com/d0j/engine/*.java
+          "$BT/d8" --lib "$AJ" --min-api 22 --output out/dexout_v3 \
+            $(find out/classes_v3 -name '*.class') \
+            shizuku/api/classes.jar \
+            shizuku/provider/classes.jar \
+            shizuku/aidl/classes.jar \
+            shizuku/shared/classes.jar
+          cp out/dexout_v3/classes.dex overlay/classes6.dex
+          unzip -l out/dexout_v3/classes.dex >/dev/null 2>&1 || true
+
+      - name: Rebuild APK
+        run: apktool b -f overlay/base -o out/unsigned.apk
+
+      - name: Add dex, align and sign
+        run: |
+          set -e
+          python3 overlay/scripts/add_dex.py
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          BT=${BT%/}
+          "$BT/zipalign" -p -f 4 out/with_overlay.apk out/aligned.apk
+          "$BT/apksigner" sign \
+            --ks keystore/d0j-debug.p12 \
+            --ks-type PKCS12 \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --ks-key-alias d0j \
+            --min-sdk-version 22 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            out/aligned.apk
+          mv out/aligned.apk out/D0J-ENGINE-P1-SHIZUKU-LIVE-TEST.apk
+          "$BT/apksigner" verify --verbose out/D0J-ENGINE-P1-SHIZUKU-LIVE-TEST.apk 2>&1 \
+            | grep -E "Verifies|Verified using|DOES NOT|ERROR"
+          sha256sum out/D0J-ENGINE-P1-SHIZUKU-LIVE-TEST.apk
+
+      - name: Verify packaged assets
+        run: |
+          python3 - <<'PY'
+          import zipfile, hashlib, re
+          p = 'out/D0J-ENGINE-P1-SHIZUKU-LIVE-TEST.apk'
+          with zipfile.ZipFile(p) as z:
+              dex = z.read('classes6.dex')
+              script = z.read('assets/public/scripts/prediction-lines.js')
+              idx = z.read('assets/public/scripts/index.json').decode()
+              bundle = z.read('assets/public/assets/index-CKjWSdhI.js').decode()
+          for marker in [b'D0JShizuku', b'CAPTURE 8BP', b'ShizukuProvider']:
+              assert marker in dex, f'missing dex marker {marker}'
+          assert b'pocket: chosenPocket' in script, 'pocket script fix missing'
+          assert '$d0jPocketFix' in bundle, 'pocket bundle fix missing'
+          expected = re.search(r'"id"\s*:\s*"prediction-lines".*?"hash"\s*:\s*"([0-9a-f]+)"', idx, re.S).group(1)
+          assert hashlib.sha256(script).hexdigest() == expected, 'script hash mismatch'
+          print('APK ASSET CHECK PASS')
+          PY
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: D0J-ENGINE-P1-SHIZUKU-LIVE-TEST
+          path: out/D0J-ENGINE-P1-SHIZUKU-LIVE-TEST.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: p1-shizuku-live-test
+          name: D0J Engine - Shizuku Live Screen Test
+          body_path: SHIZUKU_LIVE_TEST_RELEASE_NOTES.md
+          files: out/D0J-ENGINE-P1-SHIZUKU-LIVE-TEST.apk

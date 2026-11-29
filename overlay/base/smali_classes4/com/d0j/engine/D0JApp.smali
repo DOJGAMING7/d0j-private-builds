@@ -424,6 +424,12 @@
 
     invoke-static {v1}, Ljava/lang/Thread;->setDefaultUncaughtExceptionHandler(Ljava/lang/Thread$UncaughtExceptionHandler;)V
 
+    :try_start_d0j_shizuku
+    invoke-static {p0}, Lcom/d0j/engine/D0JShizuku;->init(Landroid/content/Context;)V
+    :try_end_d0j_shizuku
+    .catch Ljava/lang/Throwable; {:try_start_d0j_shizuku .. :try_end_d0j_shizuku} :catch_d0j_shizuku
+    :catch_d0j_shizuku
+    nop
     .line 40
     return-void
 .end method

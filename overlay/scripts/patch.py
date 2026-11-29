@@ -28,8 +28,26 @@ def patch_manifest():
         assert text.count("</application>") == 1, "manifest application close missing"
         text = text.replace("</application>", "        " + service + "\n    </application>", 1)
 
+    shiz_permission = '<uses-permission android:name="moe.shizuku.manager.permission.API_V23"/>'
+    if shiz_permission not in text:
+        anchor = '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>'
+        assert text.count(anchor) == 1, "manifest POST_NOTIFICATIONS anchor missing"
+        text = text.replace(anchor, anchor + "\n    " + shiz_permission, 1)
+
+    shiz_provider = (
+        '<provider android:authorities="com.d0j.engine.shizuku" android:enabled="true" '
+        'android:exported="true" android:multiprocess="false" '
+        'android:name="rikka.shizuku.ShizukuProvider" '
+        'android:permission="android.permission.INTERACT_ACROSS_USERS_FULL">'
+        '<meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true"/>'
+        '</provider>'
+    )
+    if "rikka.shizuku.ShizukuProvider" not in text:
+        assert text.count("</application>") == 1, "manifest application close missing"
+        text = text.replace("</application>", "        " + shiz_provider + "\n    </application>", 1)
+
     path.write_text(text, encoding="utf-8")
-    print("manifest: overlay permission + service added")
+    print("manifest: overlay + Shizuku provider added")
 
 
 def patch_smali():
@@ -64,6 +82,30 @@ def patch_smali():
     text = text[:insert_at] + injection + text[insert_at:]
     path.write_text(text, encoding="utf-8")
     print("smali: launchGame starts overlay service")
+
+
+def patch_app_shizuku():
+    """Initialize the Shizuku binder listener before the overlay service starts."""
+    path = base / "smali_classes4" / "com" / "d0j" / "engine" / "D0JApp.smali"
+    text = path.read_text(encoding="utf-8")
+    marker = "Lcom/d0j/engine/D0JShizuku;->init"
+    if marker in text:
+        print("smali: D0JApp Shizuku init already present")
+        return
+
+    anchor = "    .line 40\n    return-void\n.end method"
+    assert text.count(anchor) == 1, "D0JApp onCreate tail anchor missing"
+    injection = (
+        "    :try_start_d0j_shizuku\n"
+        "    invoke-static {p0}, Lcom/d0j/engine/D0JShizuku;->init(Landroid/content/Context;)V\n"
+        "    :try_end_d0j_shizuku\n"
+        "    .catch Ljava/lang/Throwable; {:try_start_d0j_shizuku .. :try_end_d0j_shizuku} :catch_d0j_shizuku\n"
+        "    :catch_d0j_shizuku\n"
+        "    nop\n"
+    )
+    text = text.replace(anchor, injection + anchor, 1)
+    path.write_text(text, encoding="utf-8")
+    print("smali: D0JApp initializes Shizuku")
 
 
 def patch_js():
@@ -157,6 +199,7 @@ if __name__ == "__main__":
         sys.exit("base decoded APK tree missing")
     patch_manifest()
     patch_smali()
+    patch_app_shizuku()
     patch_js()
     patch_client_pockets()
     print("PATCH_OK")

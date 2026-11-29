@@ -158,6 +158,9 @@ public final class D0JFoundation {
                 + " (icon / panel / chips host alive)");
         all &= alive;
 
+        // Optional control-layer capability. It never gates Step 1 PASS.
+        for (String line : D0JShizuku.reportLines()) out.add(line);
+
         boolean notifications = true;
         if (Build.VERSION.SDK_INT >= 24) {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);

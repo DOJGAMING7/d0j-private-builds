@@ -19,7 +19,9 @@ import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -63,6 +65,10 @@ public class D0JOverlayService extends Service {
     private String testResult = "Quick test not run";
     private String foundationReport = "";
     private boolean showPreview;
+    private String shellResult = "Shell test not run";
+    private String screenInfo = "No capture yet";
+    private Bitmap screenBitmap;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     // ---------------------------------------------------------------- prefs
     private String cfg(String key, String def) {
@@ -135,6 +141,7 @@ public class D0JOverlayService extends Service {
     public void onCreate() {
         super.onCreate();
         prefs = getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        D0JShizuku.init(this);
         D0JFoundation.markAlive();
         startForegroundSafe();
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
@@ -626,6 +633,49 @@ public class D0JOverlayService extends Service {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT));
         }
+        section("Shizuku / Live Screen");
+        row("Shizuku", D0JShizuku.status());
+        row("Permission", D0JShizuku.permission());
+        row("Capture", screenInfo);
+        String shizEvent = D0JShizuku.consumeEvent();
+        if (shizEvent != null && shizEvent.length() > 0) row("Last event", shizEvent);
+
+        LinearLayout shizGrid = new LinearLayout(this);
+        shizGrid.setOrientation(LinearLayout.HORIZONTAL);
+        Button openShizuku = action("OPEN SHIZUKU", new View.OnClickListener() {
+            @Override public void onClick(View v) { openShizukuApp(); }
+        });
+        Button requestShizuku = action("REQUEST SHIZUKU", new View.OnClickListener() {
+            @Override public void onClick(View v) { requestShizukuPermission(); }
+        });
+        shizGrid.addView(openShizuku, rowParams());
+        shizGrid.addView(requestShizuku, rowParams());
+        content.addView(shizGrid);
+
+        LinearLayout testGrid = new LinearLayout(this);
+        testGrid.setOrientation(LinearLayout.HORIZONTAL);
+        Button shellTest = action("TEST SHELL", new View.OnClickListener() {
+            @Override public void onClick(View v) { runShellTest(); }
+        });
+        Button capture = action("CAPTURE 8BP", new View.OnClickListener() {
+            @Override public void onClick(View v) { runScreenCapture(); }
+        });
+        testGrid.addView(shellTest, rowParams());
+        testGrid.addView(capture, rowParams());
+        content.addView(testGrid);
+
+        BoxView shellBox = new BoxView(this, shellResult);
+        content.addView(shellBox, boxParams());
+        if (screenBitmap != null) {
+            ImageView screen = new ImageView(this);
+            screen.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            screen.setAdjustViewBounds(true);
+            screen.setImageBitmap(screenBitmap);
+            screen.setBackgroundColor(Color.rgb(4, 12, 6));
+            content.addView(screen, imageParams());
+        }
+        note("Shell + screenshot run as Shizuku shell (uid 2000) / Sui root (uid 0). No 8BP memory read, no server bypass.");
+
         section("Table / State");
         addChips("Table profile", "tableProfile",
                 new String[]{"London", "Moscow", "Beijing", "Barcelona"}, "London");
@@ -729,6 +779,13 @@ public class D0JOverlayService extends Service {
     private LinearLayout.LayoutParams boxParams() {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(170));
+        lp.topMargin = dp(6);
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams imageParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(230));
         lp.topMargin = dp(6);
         return lp;
     }
@@ -863,6 +920,67 @@ public class D0JOverlayService extends Service {
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("D0J Foundation", text));
         } catch (Throwable ignored) {
         }
+    }
+
+    private void openShizukuApp() {
+        if (!D0JShizuku.openManager(this)) {
+            toast("Shizuku not installed · install moe.shizuku.manager first");
+        }
+    }
+
+    private void requestShizukuPermission() {
+        if (!D0JShizuku.isAvailable()) {
+            toast("Shizuku not running · start it in the Shizuku app first");
+            return;
+        }
+        if (!D0JShizuku.canRequest()) {
+            toast("Shizuku permission already " + D0JShizuku.permission());
+            return;
+        }
+        D0JShizuku.requestPermission();
+        toast("Approve D0J EnGine in Shizuku → Applications");
+        renderTab();
+    }
+
+    private void runShellTest() {
+        shellResult = "RUNNING · id via Shizuku ...";
+        renderTab();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final D0JShizuku.Result result = D0JShizuku.exec(
+                        new String[]{"/system/bin/id"}, 8000);
+                mainHandler.post(new Runnable() {
+                    @Override public void run() {
+                        shellResult = (result.ok ? "PASS · " : "FAIL · ") + result.text;
+                        toast(result.ok ? "SHELL TEST PASS" : "SHELL TEST FAIL");
+                        if (panelView != null) renderTab();
+                    }
+                });
+            }
+        }, "d0j-shell-test").start();
+    }
+
+    private void runScreenCapture() {
+        screenInfo = "CAPTURING ...";
+        renderTab();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final D0JShizuku.Result result = D0JShizuku.captureScreen(12000);
+                final Bitmap bitmap = result.ok && result.bytes.length > 0
+                        ? BitmapFactory.decodeByteArray(result.bytes, 0, result.bytes.length)
+                        : null;
+                mainHandler.post(new Runnable() {
+                    @Override public void run() {
+                        screenBitmap = bitmap;
+                        screenInfo = bitmap != null
+                                ? bitmap.getWidth() + "x" + bitmap.getHeight() + " · " + result.text
+                                : "FAIL · " + result.text;
+                        toast(bitmap != null ? "SCREEN CAPTURE PASS" : "SCREEN CAPTURE FAIL");
+                        if (panelView != null) renderTab();
+                    }
+                });
+            }
+        }, "d0j-screen-capture").start();
     }
 
     private void launchGame() {
