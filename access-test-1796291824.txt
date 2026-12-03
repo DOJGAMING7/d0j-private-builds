@@ -1,2 +1,0 @@
-Line 1: access test created by OpenCode agent.
-Line 2: edited successfully by OpenCode agent.
